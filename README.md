@@ -1,3 +1,20 @@
+# Manhattan Megacoaster
+
+An original elevated, point-to-point roller coaster through real Manhattan street geography, based on [Slop New York](https://github.com/mrdoob/slop-newyork).
+
+[Ride on GitHub Pages](https://garashia.github.io/manhattan-megacoaster/) · [Original city explorer](https://garashia.github.io/manhattan-megacoaster/city.html)
+
+## Ride
+- Automatic front-seat or chase view, pause/restart, seek anywhere, 1×–8× time acceleration, four lighting presets.
+- A long route from 23rd Street to Central Park and back through Midtown, then eastward serpentine runs; the exact 3D length is calculated at startup.
+- Real building footprints, facade materials, moving cars and pedestrians are inherited from the upstream city code. This is an imaginary ride, not an existing or physically engineered coaster.
+- Requires WebGPU and a reasonably capable GPU. Lite starts at 0.7 render pixel ratio with a 1.55 km far plane, no SSR/GTAO or dynamic shadow maps, nearby traffic updates at 30 Hz, and per-track-chunk distance/frustum rejection. High extends the draw distance and shows highway traffic. City geometry is still loaded at startup; this is not full geographic tile streaming.
+- To run locally, serve the repository root over HTTP with a local static server (e.g. `python -m http.server 8000`).
+
+The original city explorer remains in `city.html`. Coaster logic is in `js/coaster.js`.
+
+---
+
 # Slop New York
 
 A New York City simulation built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore Manhattan on foot, by car, by bicycle, or by helicopter.
