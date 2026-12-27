@@ -1,8 +1,14 @@
 <!DOCTYPE html>
 <html lang="ja">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Manhattan Megacoaster</title><meta name="description" content="An exceptionally long original roller coaster through Manhattan, powered by Three.js and Slop New York.">
-<link rel="icon" href="data:,"><script type="importmap">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Manhattan Megacoaster</title>
+  <meta name="description" content="本物の地図のマンハッタンを、飛んで、回って、ワープして、宇宙まで跳ぶジェットコースター。">
+  <meta name="theme-color" content="#0a0614">
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@1d3772857eb8970ce24b3757980c5e9d46c0d6ff/build/three.webgpu.js",
@@ -12,14 +18,50 @@
       }
     }
   </script>
-<style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101a21;color:#f5f6f3;font-family:system-ui,sans-serif}button,select,input{font:inherit}button,select{cursor:pointer;color:#fff;background:#263842;border:1px solid #62757e;border-radius:7px;padding:9px 12px}button:hover,select:hover{background:#3d505c}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ffc367}button.primary{background:#ffb54e;color:#191e25;border-color:#ffb54e;font-weight:800}#viewport,canvas{width:100%;height:100%;display:block}#viewport{position:fixed;inset:0}header{position:fixed;top:18px;left:18px;right:18px;display:flex;align-items:flex-start;justify-content:space-between;pointer-events:none;gap:12px}.brand,.stats,aside,.control{background:rgba(13,25,33,.88);border:1px solid rgba(230,240,245,.25);border-radius:13px;box-shadow:0 8px 26px #0003;backdrop-filter:blur(10px);pointer-events:auto}.brand{padding:13px 16px;display:flex;align-items:center;gap:12px}.badge{background:#ffb54e;color:#14232b;border-radius:50%;width:44px;height:44px;display:grid;place-items:center;font-weight:900;font-size:20px}h1{font-size:19px;letter-spacing:-.03em;margin:0}.sub,small{color:#a8b8c4;font-size:12px}.stats{padding:12px 15px;text-align:right}.stats b{color:#ffcd85}aside{position:fixed;left:18px;bottom:135px;padding:15px 18px;min-width:190px}aside strong{font-size:38px;line-height:1.1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}aside span{font-size:13px}.control{position:fixed;bottom:18px;left:18px;right:18px;padding:14px 17px;display:grid;gap:10px;max-width:740px;margin:auto}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.spread{justify-content:space-between}.muted{color:#b3c2ca;font-size:12px}#seek{width:100%;accent-color:#ffb54e;cursor:pointer}a{color:#ffca7d;text-decoration:none}label{font-size:12px;color:#c2cdd1}#loading{position:fixed;inset:0;background:#101c25;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:10;gap:12px;padding:24px;text-align:center}#loading[hidden]{display:none}#loading h2{font-size:clamp(27px,6vw,56px);margin:0;letter-spacing:-.06em}progress{width:min(360px,90vw);height:8px;accent-color:#ffb54e}#status{max-width:460px;color:#c2cdd1}#place{max-width:220px;white-space:normal}@media(max-width:650px){header{left:10px;right:10px;top:10px}.brand{padding:10px;gap:7px}.badge{width:32px;height:32px;font-size:14px}h1{font-size:15px}.stats{padding:8px;font-size:11px}.control{left:10px;right:10px;bottom:10px;padding:10px}.row{gap:5px}button,select{padding:8px;font-size:12px}aside{bottom:180px;left:10px;padding:10px;min-width:125px}aside strong{font-size:29px}}
-</style></head>
-<body><main id="viewport" aria-label="マンハッタンの3Dジェットコースター"></main>
-<header><div class="brand"><div class="badge">M</div><div><h1>MANHATTAN MEGACOASTER</h1><div class="sub">NEW YORK CITY · THREE.JS / WEBGPU</div></div></div><div class="stats"><b id="fps">— fps</b><br><small id="chunks">Track streaming</small></div></header>
-<aside><div class="muted" id="place">Manhattan</div><strong id="kmh">0</strong> <span>km/h</span><div class="muted">ALT <b id="alt">—</b> · <b id="distance">0 km</b></div></aside>
-<section class="control" aria-label="Ride controls"><div class="row spread"><b>THE LONG WAY THROUGH NYC</b><span class="muted">全長 <b id="total">計算中</b></span></div><input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="コースの位置">
-<div class="row"><button class="primary" id="play">Pause</button><button id="restart">Restart</button><button id="view">Front seat</button><label>Speed <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label><label>Time <select id="time"><option value="golden">Golden</option><option value="midday">Day</option><option value="twilight">Dusk</option><option value="midnight">Night</option></select></label><label>Quality <select id="quality"><option value="low">Lite</option><option value="high">High</option></select></label></div>
-<div class="row spread muted"><span>Original ride · <a href="https://github.com/mrdoob/slop-newyork">Slop New York (MIT)</a> · NYC Open Data · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a></span><a href="city.html">City explorer</a> <a href="https://github.com/Garashia/manhattan-megacoaster">GitHub</a></div></section>
-<div id="loading" role="status"><div class="badge">M</div><h2>MANHATTAN<br>MEGACOASTER</h2><p>Loading the city. Get ready for a very long ride.</p><progress id="load-progress" max="100" value="0"></progress><div id="status">Loading city data and renderer…</div><small>WebGPU is required. First load may take a while.</small></div>
-<script type="module" src="./js/coaster.js?v=2"></script></body></html>
+  <link rel="stylesheet" href="css/ride.css?v=3">
+</head>
+<body data-state="loading">
+  <main id="viewport" aria-label="マンハッタンを走る3Dジェットコースター"></main>
+
+  <!-- While riding: the speed, a hairline of progress and, for a moment, the name of what's coming. Nothing else. -->
+  <div id="hud" aria-hidden="true">
+    <div id="speed"><b id="kmh">0</b><i>km/h</i></div>
+    <div id="callout"><strong></strong><span></span></div>
+    <div id="toast"></div>
+    <div id="progress"><i></i></div>
+  </div>
+
+  <!-- Appears when the pointer moves or the screen is touched, then fades -->
+  <nav id="tools" aria-label="操作">
+    <button id="play" type="button" aria-label="一時停止">❚❚</button>
+    <button id="sound" type="button" aria-label="音を切る" aria-pressed="true">♪</button>
+    <button id="menu" type="button" aria-label="設定" aria-expanded="false" aria-controls="panel">⋯</button>
+  </nav>
+
+  <section id="panel" aria-label="設定" hidden>
+    <fieldset data-setting="view"><legend>カメラ</legend>
+      <button type="button" value="auto">自動演出</button><button type="button" value="front">最前列</button><button type="button" value="chase">後ろから</button></fieldset>
+    <fieldset data-setting="comfort"><legend>酔い対策</legend>
+      <button type="button" value="mild">標準</button><button type="button" value="strong">強め</button><button type="button" value="off">なし</button></fieldset>
+    <fieldset data-setting="quality"><legend>画質</legend>
+      <button type="button" value="lite">軽量</button><button type="button" value="standard">標準</button><button type="button" value="high">高</button></fieldset>
+    <label>位置 <input id="seek" type="range" min="0" max="1000" value="0" aria-label="コースの位置"></label>
+    <div class="line"><button id="restart" type="button">最初から</button><span id="fps"></span></div>
+    <small><a href="city.html">街を歩く</a> · <a href="https://github.com/Garashia/manhattan-megacoaster">GitHub</a> · <a href="https://github.com/mrdoob/slop-newyork">Slop New York (MIT)</a> · NYC Open Data · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a></small>
+  </section>
+
+  <div id="cover">
+    <div class="title">
+      <p>NEW YORK CITY</p>
+      <h1>MANHATTAN<br>MEGACOASTER</h1>
+      <div id="result" hidden></div>
+      <div id="loading" role="status"><progress id="load-progress" max="100" value="0"></progress><span id="status">街を読み込んでいます…</span></div>
+      <div id="ready" hidden>
+        <button id="ride" type="button">RIDE</button>
+        <p class="hint"><kbd>長押し / Space</kbd> ブースト<br>空中で <kbd>タップ / Space</kbd> 回転技</p>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="./js/coaster.js?v=3"></script>
+</body>
+</html>

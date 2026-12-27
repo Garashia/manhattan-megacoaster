@@ -1,17 +1,52 @@
 # Manhattan Megacoaster
 
-An original elevated, point-to-point roller coaster through real Manhattan street geography, based on [Slop New York](https://github.com/mrdoob/slop-newyork).
+A roller coaster that only a game could build, through the real streets of Manhattan. Based on [Slop New York](https://github.com/mrdoob/slop-newyork).
 
 [Ride on GitHub Pages](https://garashia.github.io/manhattan-megacoaster/) · [Original city explorer](https://garashia.github.io/manhattan-megacoaster/city.html)
 
-## Ride
-- Automatic front-seat or chase view, pause/restart, seek anywhere, 1×–8× time acceleration, four lighting presets.
-- A long route from 23rd Street to Central Park and back through Midtown, then eastward serpentine runs; 37.91 km in 3D at the current data snapshot (253 track chunks, maximum track elevation 153 m). The exact length is calculated at startup.
-- Real building footprints, facade materials, moving cars and pedestrians are inherited from the upstream city code. This is an imaginary ride, not an existing or physically engineered coaster.
-- Requires WebGPU and a reasonably capable GPU. Lite starts at 0.7 render pixel ratio with a 1.55 km far plane, no SSR/GTAO or dynamic shadow maps, nearby traffic updates at 30 Hz, and per-track-chunk distance/frustum rejection. High extends the draw distance and shows highway traffic. City geometry is still loaded at startup; this is not full geographic tile streaming.
-- To run locally, serve the repository root over HTTP with a local static server (e.g. `python -m http.server 8000`).
+## The ride
 
-The original city explorer remains in `city.html`. Coaster logic is in `js/coaster.js`.
+23 km in a little under five minutes, in three pieces joined by portals:
+
+1. **Sunset.** Rocket launch up 5th Avenue, straight up the Empire State Building, a 400 m drop onto 34th Street, twin loops on 7th Avenue, off the end of the track over Times Square, through three walls of crystal, across Central Park and head first into a whirlpool in the Lake.
+2. **Wormhole.**
+3. **Midnight.** Out of a hole in the sky on wings, under the aurora and beside a whale of light, down a neon 7th Avenue, up a UFO's tractor beam, crosstown on 42nd Street along rails that assemble as you arrive, a 200 m loop over the East River, a jump over the whole of Manhattan (1,400 m), and home up the Hudson, which parts for the train. The flying fish and the horse mackerel are there for no good reason.
+
+### Controls
+
+| | |
+|---|---|
+| Hold / <kbd>Space</kbd> | Boost, on rails |
+| Tap / <kbd>Space</kbd> | A trick, in the air |
+| <kbd>P</kbd> · <kbd>M</kbd> · <kbd>V</kbd> | Pause · sound · camera (automatic / front seat / chase) |
+
+While riding there is only the speed on screen. Move the pointer or touch the screen for pause, sound and settings (`⋯`): camera, comfort, quality and position.
+
+### Comfort
+
+The course is the path of the rider's head, not of the wheels; curvature and banking are smoothed, and `tests/ride-route.test.mjs` limits how fast any element may turn you. The camera takes out part of the bank, looks into the bend and widens little with speed, the nose of the car stays sharp and steady in front of you, and the edges of the picture darken as rotation rises. The comfort setting does more of this (*強め*) or none (*なし*).
+
+### Requirements
+
+WebGPU. *軽量* (lite, the default on touch devices) and *標準* (standard) draw without shadow maps at a reduced resolution; *高* (high) adds shadows at full resolution. All three lower their resolution further when frames take too long. The whole city is loaded at startup.
+
+To run locally, serve the repository root over HTTP (e.g. `python -m http.server 8000`). `?debug` exposes the ride as `__ride` in the console (`__ride.seek(metres)`).
+
+### Code
+
+`js/coaster.js` builds the city and runs the ride. The rest is in `js/ride/`:
+
+| | |
+|---|---|
+| `course.js` | The course: every element, camera shot, effect and title, in street coordinates. **Start here to change the ride.** |
+| `route.js` | Track-building maths: loops, corkscrews, arcs, smoothing, speed. No rendering, so it runs in tests |
+| `show.js` | What happens where |
+| `shading.js` | Shared noise, palettes and instancing for the shaders, which are written in TSL (compiled to WGSL) |
+| `track.js` `gates.js` `portals.js` `sky.js` `ufo.js` `tide.js` `spray.js` `train.js` | Things you see |
+| `post.js` | The lens: speed blur, hologram waves, speed lines, ripples, water drops |
+| `camera-rig.js` `hud.js` `audio.js` | Camera and comfort, the little interface there is, and sound (all synthesised) |
+
+An imaginary ride: not an existing or physically engineered coaster.
 
 ---
 

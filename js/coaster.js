@@ -1,6 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { streetZ, avenueX, getLocationLabel } from './city-config.js';
-import { REAL_BUILDINGS } from './building-geodata.js';
+import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { buildCityGrid } from './city-grid.js';
 import { buildBoroughs } from './boroughs.js';
 import { buildLandmarks } from './landmarks.js';
@@ -9,228 +8,328 @@ import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
 import { buildRoadPaint } from './road-paint.js';
 import { LightingSystem } from './lighting.js';
-import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
+import { buildCourse } from './ride/course.js';
+import { KIND, clamp, smooth } from './ride/route.js';
+import { createRidePost } from './ride/post.js';
+import { CameraRig, COMFORT } from './ride/camera-rig.js';
+import { RideAudio } from './ride/audio.js';
+import { createShow } from './ride/show.js';
+import { createHud } from './ride/hud.js';
 
-const $ = id => document.getElementById(id);
-const V = (x,y,z) => new THREE.Vector3(x,y,z);
-const at = (ave,st) => V(avenueX(ave),0,streetZ(st));
-const clamp = (x,min,max) => Math.max(min,Math.min(max,x));
+// Manhattan Megacoaster: builds the city, then rides the course (ride/course.js) through it.
+
 const params = new URLSearchParams(location.search);
-const low = params.get('quality') !== 'high';
-const radius = low ? 1550 : 2600;
 
-// Original, point-to-point ride: Central Park, Midtown, then a long avenue slalom.
-const waypoints = [
-  ['8',23],['8',110],['5',110],['5',23],['madison',23],['madison',57],
-  ['park',57],['park',23],['lex',23],['lex',57],['3',57],['3',23],
-  ['2',23],['2',57],['1',57],['1',23]
-].map(([a,s])=>at(a,s));
+const QUALITY = {
+  // scale: 3D resolution against the canvas; pixels: canvas budget; far: draw distance (m)
+  lite: { scale: 0.62, minScale: 0.4, upscale: false, samples: 4, taps: 5, auroraSteps: 9, sparks: 150, pixels: 1.1e6, far: 16000, shadows: false },
+  standard: { scale: 0.75, minScale: 0.45, upscale: true, samples: 4, taps: 7, auroraSteps: 15, sparks: 260, pixels: 2.2e6, far: 40000, shadows: false },
+  high: { scale: 1, minScale: 0.6, upscale: false, samples: 4, taps: 9, auroraSteps: 24, sparks: 320, pixels: 4.2e6, far: 60000, shadows: true }
+};
+const NO_WEBGPU = 'このブラウザではWebGPUが使えません。最新のChrome / Edge / Safariで、GPUアクセラレーションを有効にして開いてください。';
 
-function buildRoute() {
-  const pts = [waypoints[0].clone()];
-  const line = (a,b) => {
-    const n = Math.max(1,Math.ceil(a.distanceTo(b)/3));
-    for(let i=1;i<=n;i++) pts.push(a.clone().lerp(b,i/n));
+const TRICKS = ['BARREL ROLL', 'CORKSCREW', 'SPIN x2', '宙返り半ひねり'];
+
+async function main(hud, actions) {
+  const preferred = params.get('quality') || hud.store.get('quality', matchMedia('(pointer: coarse)').matches ? 'lite' : 'standard');
+  const qualityName = QUALITY[preferred] ? preferred : 'standard', quality = QUALITY[qualityName];
+  const stage = async (text, percent) => {
+    hud.loading(text, percent);
+    if (!document.hidden) await new Promise((r) => { const t = setTimeout(r, 100); requestAnimationFrame(() => { clearTimeout(t); setTimeout(r, 0); }); });
   };
-  for(let i=1;i<waypoints.length-1;i++){
-    const a=waypoints[i-1],b=waypoints[i],c=waypoints[i+1];
-    const r=Math.min(8,a.distanceTo(b)*.2,b.distanceTo(c)*.2);
-    const p=b.clone().addScaledVector(a.clone().sub(b).normalize(),r);
-    const q=b.clone().addScaledVector(c.clone().sub(b).normalize(),r);
-    line(pts.at(-1),p);
-    for(let j=1;j<=12;j++){
-      const t=j/12,u=1-t;
-      pts.push(p.clone().multiplyScalar(u*u).addScaledVector(b,2*u*t).addScaledVector(q,t*t));
-    }
+
+  // --- Renderer -------------------------------------------------------------------------------------------------------
+  if (!navigator.gpu) throw new Error(NO_WEBGPU);
+  const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
+  try { await renderer.init(); } catch (e) { console.warn(e); throw new Error(NO_WEBGPU); }
+  if (!renderer.backend.isWebGPUBackend) throw new Error(NO_WEBGPU);
+  const fit = () => {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.sqrt(quality.pixels / (innerWidth * innerHeight))));
+    renderer.setSize(innerWidth, innerHeight);
+  };
+  fit();
+  renderer.shadowMap.enabled = quality.shadows;
+  renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
+  document.getElementById('viewport').append(renderer.domElement);
+
+  // --- The city -------------------------------------------------------------------------------------------------------
+  const scene = new THREE.Scene();
+  const lighting = new LightingSystem(scene, renderer);
+  lighting.sunLight.castShadow = quality.shadows;
+  const camera = new THREE.PerspectiveCamera(74, innerWidth / innerHeight, 0.12, quality.far);
+  await stage('マンハッタンの道路を敷いています…', 8);
+  const grid = buildCityGrid(scene);
+  // The harbour is two triangles 60 km long: over that span the depth of a pixel can be off by more than the two metres
+  // between water and street, and the river shows through 5th Avenue. Smaller triangles, smaller error.
+  scene.getObjectByName('ManhattanCityGrid').traverse((o) => {
+    if (o.geometry?.parameters?.width !== 60000) return;
+    o.geometry.dispose();
+    o.geometry = new THREE.PlaneGeometry(60000, 60000, 64, 64).rotateX(-Math.PI / 2);
+  });
+  await stage('橋と対岸の街を並べています…', 20);
+  const boroughs = buildBoroughs(scene, { sidewalks: grid.sidewalks });
+  const landmarks = buildLandmarks(scene);
+  await stage('ビルを37,353棟建てています…', 30);
+  const blocks = buildCityBlocks(scene, landmarks.colliders);
+  const colliders = [...landmarks.colliders, ...blocks.colliders, ...boroughs.colliders, ...(grid.colliders || [])];
+  await stage('街路樹と街灯を植えています…', 42);
+  const street = buildStreetDetails(scene, colliders);
+  await stage('タクシーを走らせています…', 54);
+  const traffic = createTrafficSystem(scene, grid.sidewalks, [...grid.footprints, ...street.footprints, ...colliders.filter((c) => !c.obb && (c.minY ?? 0) < 3.5)], street.signalIntersections);
+  const highway = createHighwayTraffic(scene, grid.highwayLanes);
+  buildRoadPaint(scene, traffic.network, grid.roadPaint);
+  await stage('見えないものを片付けています…', 62);
+  const roots = ['ManhattanCityGrid', 'ManhattanCityBlocks', 'ManhattanStreetDetails', 'ManhattanLandmarks', 'Boroughs', 'RoadMarkings'].map((n) => scene.getObjectByName(n)).filter(Boolean);
+  setupSceneCulling(scene, roots, quality.shadows ? lighting.sunLight.shadow : null);
+
+  // --- The ride -------------------------------------------------------------------------------------------------------
+  await stage('レールを組み立てています…', 68);
+  const route = buildCourse();
+  const audio = new RideAudio();
+  const post = createRidePost(renderer, scene, camera, quality);
+  const rig = new CameraRig(camera, route);
+  const show = createShow({ scene, route, lighting, post, audio, rig, quality });
+  rig.mode = hud.store.get('view', 'auto');
+  rig.comfort = COMFORT[hud.store.get('comfort', 'mild')] ? hud.store.get('comfort', 'mild') : 'mild';
+  hud.setting('view', rig.mode); hud.setting('comfort', rig.comfort); hud.setting('quality', qualityName);
+
+  const city = [...roots, traffic.group, highway.group];
+  const cityLights = [scene.getObjectByName('StoreClusteredLights'), scene.getObjectByName('StreetClusteredLights')].filter(Boolean);
+  const moving = [traffic.group, highway.group, ...cityLights];
+  scene.updateMatrixWorld(true);
+  scene.matrixWorldAutoUpdate = false;
+
+  // --- State ----------------------------------------------------------------------------------------------------------
+  let s = 0, playing = false, riding = false, elapsed = 0, snap = true, markIndex = 0;
+  let holding = false, gauge = 1, boosted = 0, tricks = 0, topSpeed = 0;
+  const trick = { t: 1, dir: 1, seconds: 0.9 };
+
+  const inAir = () => show.kindAt(s) === KIND.air;
+  function seek(to) {
+    s = clamp(to, 0, route.length);
+    markIndex = route.marks.findIndex((m) => m.s > s);
+    if (markIndex < 0) markIndex = route.marks.length;
+    snap = true;
+    trick.t = 1;
+    show.reset(s);
+    hud.clear();
   }
-  line(pts.at(-1),waypoints.at(-1));
-  // Broad-phase roof clearance; conservative bounding-box checks keep a margin around real footprints.
-  const cells=new Map(),size=100;
-  for(const b of REAL_BUILDINGS){
-    for(let x=Math.floor((b.minX-4)/size);x<=Math.floor((b.maxX+4)/size);x++)
-      for(let z=Math.floor((b.minZ-4)/size);z<=Math.floor((b.maxZ+4)/size);z++){
-        const k=x+','+z;if(!cells.has(k))cells.set(k,[]);cells.get(k).push(b);
+  function setPlaying(on) {
+    playing = on;
+    hud.playing(on);
+    audio.suspend(!on);
+  }
+  function press() {
+    if (!riding || !playing) return;
+    if (inAir()) {
+      if (trick.t >= 1) {
+        trick.t = 0; trick.dir = tricks % 2 ? -1 : 1; tricks++;
+        audio.play('trick');
+        hud.toast(TRICKS[tricks % TRICKS.length]);
       }
+    } else holding = true;
   }
-  let d=0; const ground=[0];
-  for(let i=0;i<pts.length;i++){
-    if(i) d+=pts[i].distanceTo(pts[i-1]);
-    ground[i]=d;
-    const p=pts[i]; let h=12+16*(1+Math.sin(d/78))*.5+20*Math.pow((1+Math.sin(d/390))*.5,3);
-    for(const b of cells.get(Math.floor(p.x/size)+','+Math.floor(p.z/size))||[]){
-      if(p.x>=b.minX-4&&p.x<=b.maxX+4&&p.z>=b.minZ-4&&p.z<=b.maxZ+4)h=Math.max(h,b.height+9);
-    }
-    p.y=h;
+  function begin() {
+    audio.start();
+    seek(0);
+    boosted = tricks = topSpeed = 0; gauge = 1;
+    riding = true;
+    hud.state('riding');
+    setPlaying(true);
+    const first = route.marks.find((m) => m.type === 'title');
+    hud.title(first, 0);
+    markIndex = route.marks.indexOf(first) + 1;
   }
-  // Extend hills around roof clearances rather than adding vertical jumps.
-  for(let i=1;i<pts.length;i++) pts[i].y=Math.max(pts[i].y,pts[i-1].y-(ground[i]-ground[i-1])*.45);
-  for(let i=pts.length-2;i>=0;i--) pts[i].y=Math.max(pts[i].y,pts[i+1].y-(ground[i+1]-ground[i])*.45);
-  const cum=[0];
-  for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+pts[i].distanceTo(pts[i-1]));
-  function sample(s,out=V(0,0,0)){
-    s=clamp(s,0,cum.at(-1)); let a=0,b=cum.length-1;
-    while(b-a>1){let m=(a+b)>>1;if(cum[m]<=s)a=m;else b=m;}
-    return out.copy(pts[a]).lerp(pts[b],(s-cum[a])/(cum[b]-cum[a]||1));
+  function finish() {
+    riding = false; holding = false; playing = false;
+    const text = (tag, value) => { const e = document.createElement(tag); e.append(...[].concat(value)); return e; };
+    const rank = boosted + tricks * 1.2 > 22 ? 'S' : boosted + tricks * 1.2 > 11 ? 'A' : boosted + tricks > 3 ? 'B' : 'C';
+    hud.result([
+      text('div', [text('b', `RANK ${rank}`)]),
+      text('div', `最高速度 ${Math.round(topSpeed * 3.6)} km/h · 走行 ${(route.length / 1000).toFixed(1)} km · 最高高度 1,400 m`),
+      text('div', `ブースト ${boosted.toFixed(1)} 秒 · 空中技 ${tricks} 回`)
+    ]);
+    hud.state('finished');
   }
-  return {sample,length:cum.at(-1),pts,cum};
-}
 
-function makeTrack(scene,route){
-  const chunks=[],railGeo=new THREE.BoxGeometry(1,1,1);
-  const railMat=new THREE.MeshStandardMaterial({color:0xff482c,metalness:.3,roughness:.45});
-  const tieMat=new THREE.MeshStandardMaterial({color:0x26323d,roughness:.75});
-  const supportMat=new THREE.MeshStandardMaterial({color:0x5c7383,roughness:.65});
-  const cartMat=new THREE.MeshStandardMaterial({color:0xffbd43,metalness:.3,roughness:.4});
-  const dummy=new THREE.Object3D(), yAxis=V(0,1,0);
-  function beam(mesh,i,a,b,w,depth=w){
-    dummy.position.copy(a).add(b).multiplyScalar(.5);
-    dummy.quaternion.setFromUnitVectors(yAxis,b.clone().sub(a).normalize());
-    dummy.scale.set(w,a.distanceTo(b)+.025,depth);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);
-  }
-  function sideAt(s,side){
-    const p=route.sample(s),f=route.sample(s+1).sub(route.sample(s-1));
-    const r=V(f.z,0,-f.x).normalize();return p.addScaledVector(r,side);
-  }
-  const chunkSize=150, step=2.5;
-  for(let start=0;start<route.length;start+=chunkSize){
-    const end=Math.min(start+chunkSize,route.length),n=Math.ceil((end-start)/step);
-    const g=new THREE.Group();
-    const rail=new THREE.InstancedMesh(railGeo,railMat,n*2);
-    const ties=new THREE.InstancedMesh(railGeo,tieMat,Math.ceil(n/2));
-    const supports=new THREE.InstancedMesh(railGeo,supportMat,Math.ceil(n/16));
-    let k=0,j=0;
-    for(let i=0;i<n;i++){
-      const a=start+(end-start)*i/n,b=start+(end-start)*(i+1)/n;
-      for(const [idx,side] of [[0,-.85],[1,.85]])beam(rail,i*2+idx,sideAt(a,side),sideAt(b,side),.16);
-      if(i%2===0)beam(ties,k++,sideAt(a,-1.25),sideAt(a,1.25),.23,.24);
-      if(i%16===0){let p=route.sample(a);beam(supports,j++,V(p.x,0,p.z),p,.48,.48);}
-    }
-    for(const mesh of [rail,ties,supports]){mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();g.add(mesh);}
-    const centre=route.sample((start+end)*.5);
-    g.visible=false;scene.add(g);chunks.push({g,centre});
-  }
-  const cart=new THREE.Group();
-  const box=(size,pos,mat)=>{const m=new THREE.Mesh(railGeo,mat);m.scale.set(...size);m.position.set(...pos);cart.add(m);};
-  box([2.1,.34,3.3],[0,.35,0],cartMat);box([2.1,.65,.22],[0,.8,1.4],tieMat);
-  box([2.1,.4,.3],[0,.65,-1.4],cartMat);box([.24,.5,2.8],[-.98,.7,0],cartMat);box([.24,.5,2.8],[.98,.7,0],cartMat);
-  scene.add(cart);
-  const frustum=new THREE.Frustum(),matrix=new THREE.Matrix4(),sphere=new THREE.Sphere();
-  return {cart,update(camera){
-    matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(matrix,camera.coordinateSystem);
-    let visible=0;
-    for(const {g,centre} of chunks){
-      sphere.center.copy(centre);sphere.radius=115;
-      g.visible=centre.distanceToSquared(camera.position)<(radius+115)**2&&frustum.planes.slice(0,4).every(plane=>plane.distanceToPoint(centre)>=-sphere.radius);
-      if(g.visible)visible++;
-    }
-    return visible;
-  },count:chunks.length};
-}
-
-async function main(){
-  const overlay=$('loading'), status=$('status'),progress=$('load-progress');
-  const stage=async(t,p)=>{status.textContent=t;progress.value=p;await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));};
-  await stage('Initializing WebGPU…',5);
-  const renderer=new THREE.WebGPURenderer({antialias:false,powerPreference:'high-performance',reversedDepthBuffer:true});
-  const unavailable='WebGPUが利用できません。GPUアクセラレーションを有効にした最新版のChrome / Edge / Safariで開いてください。';
-  if(!navigator.gpu)throw new Error(unavailable);
-  try { await renderer.init(); } catch (error) { console.warn(error); throw new Error(unavailable); }
-  if(!renderer.backend.isWebGPUBackend)throw new Error(unavailable);
-  renderer.setPixelRatio(low ? .7 : Math.min(devicePixelRatio,1));
-  renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=false;
-  renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
-  renderer.lighting=new ClusteredLighting(256,32,28,48);
-  $('viewport').append(renderer.domElement);
-  const scene=new THREE.Scene(), light=new LightingSystem(scene,renderer);
-  light.sunLight.castShadow=false;
-  const camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.25,radius);
-  await stage('Building Manhattan streets…',15);
-  const grid=buildCityGrid(scene);
-  await stage('Building boroughs and landmarks…',28);
-  const boroughs=buildBoroughs(scene,{sidewalks:grid.sidewalks});
-  const landmarks=buildLandmarks(scene);
-  await stage('Loading surveyed buildings and window shaders…',44);
-  const blocks=buildCityBlocks(scene,landmarks.colliders);
-  const colliders=[...landmarks.colliders,...blocks.colliders,...boroughs.colliders,...(grid.colliders||[])];
-  await stage('Placing street furniture…',62);
-  const street=buildStreetDetails(scene,colliders);
-  await stage('Starting traffic and pedestrians…',72);
-  const traffic=createTrafficSystem(scene,grid.sidewalks,[...grid.footprints,...street.footprints,...colliders.filter(c=>!c.obb&&(c.minY??0)<3.5)],street.signalIntersections);
-  const highway=createHighwayTraffic(scene,grid.highwayLanes);
-  buildRoadPaint(scene,traffic.network,grid.roadPaint);
-  await stage('Preparing visibility chunks…',83);
-  const roots=['ManhattanCityGrid','ManhattanCityBlocks','ManhattanStreetDetails','ManhattanLandmarks','Boroughs','RoadMarkings'].map(n=>scene.getObjectByName(n)).filter(Boolean);
-  for(const root of roots)root.traverse(o=>{o.castShadow=false;});
-  setupSceneCulling(scene,roots,null);
-  await stage('Constructing the mega coaster…',92);
-  const route=buildRoute(),track=makeTrack(scene,route);
-  $('total').textContent=(route.length/1000).toFixed(1)+' km';
-  $('seek').max=route.length; 
-  let pos=0,speed=10,playing=true,multiplier=1,chase=false,elapsed=0,last=performance.now(),uiClock=0,frames=0,simClock=0;
-  const toggle=()=>{if(pos>=route.length){pos=0;speed=10;playing=true;}else playing=!playing;$('play').textContent=playing?'Pause':'Ride';};
-  $('play').onclick=toggle;
-  $('restart').onclick=()=>{pos=0;speed=10;playing=true;$('play').textContent='Pause';};
-  $('speed').onchange=e=>{multiplier=Number(e.target.value);};
-  $('view').onclick=()=>{chase=!chase;$('view').textContent=chase?'Chase view':'Front seat';};
-  $('seek').oninput=e=>{pos=Number(e.target.value);speed=10;};
-  $('time').onchange=e=>light.applyPreset(e.target.value,true);
-  $('quality').value=low?'low':'high';
-  $('quality').onchange=e=>{let u=new URL(location.href);u.searchParams.set('quality',e.target.value);location.href=u.href;};
-  addEventListener('keydown',e=>{if(e.code==='Space'&&e.target===document.body){e.preventDefault();toggle();}});
-  addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
-  const dynamic=[traffic.group,highway.group,scene.getObjectByName('StoreClusteredLights'),scene.getObjectByName('StreetClusteredLights'),track.cart].filter(Boolean);
-  scene.updateMatrixWorld(true);scene.matrixWorldAutoUpdate=false;
-  function pose(){
-    const p=route.sample(pos),f=route.sample(pos+4).sub(route.sample(pos-4)).normalize();
-    const ahead=route.sample(pos+14), up=V(0,1,0);
-    track.cart.position.copy(p);track.cart.quaternion.setFromUnitVectors(V(0,0,-1),f);track.cart.visible=chase;
-    camera.position.copy(p).add(V(0,chase?5:1.55,0)).addScaledVector(f,chase?-10:.5);
-    camera.up.copy(up);camera.lookAt(ahead.add(V(0,1.55,0)));camera.updateMatrixWorld(true);
-    return {p,f};
-  }
-  pose();
-  let firstFrame=true;
-  renderer.setAnimationLoop(now=>{
-    const real=Math.max(0,(now-last)/1000);last=now;const dt=Math.min(real,.05);elapsed+=dt;
-    if(playing){
-      const a=route.sample(pos),b=route.sample(pos+12),c=route.sample(pos+24);
-      const t1=b.clone().sub(a).normalize(),t2=c.clone().sub(b).normalize();
-      const turn=1-clamp(t1.dot(t2),-1,1);
-      const goal=clamp(24-32*t1.y-45*turn,7,38);
-      speed+=(goal-speed)*Math.min(1,dt*2);
-      pos=Math.min(route.length,pos+speed*multiplier*dt);
-      if(pos===route.length){playing=false;$('play').textContent='Ride again';}
-    }
-    const {p}=pose();
-    const visible=track.update(camera);
-    simClock+=dt;
-    if(simClock>=1/30){const step=Math.min(simClock,.07);simClock=0;
-      street.signalClock.value=elapsed;
-      traffic.update(step,elapsed,camera.position,null,'coaster',camera);
-      if(!low)highway.update(step,camera,null,'coaster');
-      else highway.group.visible=false;
-      blocks.update(p.x,p.z);blocks.updateLights?.(camera);street.update?.(camera);
-      boroughs.update?.(elapsed);
-      for(const root of dynamic)root.updateMatrixWorld(true);
-    }
-    updateSceneCulling(camera.position);light.update(camera.position);
-    try { renderer.render(scene,camera); } catch(error) {
-      renderer.setAnimationLoop(null); overlay.hidden=false; status.textContent='描画エラー: '+(error.message||error); console.error(error); return;
-    }
-    if(firstFrame){firstFrame=false;overlay.hidden=true;progress.value=100;}
-    frames++;uiClock+=real;
-    if(uiClock>=.25){
-      const fps=Math.round(frames/uiClock);frames=0;uiClock=0;
-      $('fps').textContent=fps+' fps';
-      $('kmh').textContent=Math.round(playing?speed*3.6:0);
-      $('alt').textContent=Math.round(p.y)+' m';
-      $('distance').textContent=(pos/1000).toFixed(2)+' km';
-      $('place').textContent=getLocationLabel(p.x,p.z);
-      $('chunks').textContent=visible+' / '+track.count+' track chunks';
-      $('seek').value=pos;
+  Object.assign(actions, {
+    start: begin,
+    restart: () => { audio.start(); begin(); },
+    toggle: () => { if (riding) setPlaying(!playing); },
+    sound: () => { audio.setEnabled(!audio.enabled); hud.sound(audio.enabled); },
+    seek: (t) => seek(route.sAtTime(t * route.duration)),
+    set(name, value) {
+      hud.store.set(name, value);
+      if (name === 'quality') {
+        if (value === qualityName) return;
+        const url = new URL(location.href); url.searchParams.set('quality', value); location.href = url.href;
+        return;
+      }
+      if (name === 'view') rig.mode = value;
+      if (name === 'comfort') rig.comfort = value;
+      hud.setting(name, value);
+      snap = true;
     }
   });
+  const viewport = document.getElementById('viewport');
+  viewport.addEventListener('pointerdown', (e) => { if (e.button === 0) press(); });
+  for (const type of ['pointerup', 'pointercancel', 'blur']) addEventListener(type, () => { holding = false; });
+  viewport.addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('keydown', (e) => {
+    if (e.target.closest?.('button, input, a')) return;
+    if (e.code === 'Space') { e.preventDefault(); if (e.repeat) return; if (document.body.dataset.state === 'ready' || document.body.dataset.state === 'finished') begin(); else press(); }
+    if (e.code === 'KeyP' || e.code === 'Escape') actions.toggle();
+    if (e.code === 'KeyM') actions.sound();
+    if (e.code === 'KeyV') { const views = ['auto', 'front', 'chase']; actions.set('view', views[(views.indexOf(rig.mode) + 1) % 3]); }
+  });
+  addEventListener('keyup', (e) => { if (e.code === 'Space') holding = false; });
+  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); fit(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && riding && playing) setPlaying(false); });
+
+  // --- One step of the ride, without drawing ----------------------------------------------------------------------------
+  let simWait = 0, viewInfo = null;
+  function advance(dt) {
+    elapsed += dt;
+    const slow = show.slowAt(s);
+    let speed = route.value(route.speed, s) * (riding ? 1 : 0.0001);
+    const canBoost = riding && playing && holding && show.kindAt(s) === KIND.rail && gauge > 0;
+    if (riding && playing) {
+      gauge = clamp(gauge + (canBoost ? -dt / 3.5 : holding ? 0 : dt / 6), 0, 1);
+      if (canBoost) { boosted += dt; if (gauge <= 0) holding = false; }
+      advance.boost += ((canBoost ? 1 : 0) - advance.boost) * (1 - Math.exp(-dt * 5));
+      speed *= 1 + 0.32 * advance.boost;
+      s = Math.min(route.length, s + speed * slow * dt);
+      topSpeed = Math.max(topSpeed, speed);
+      trick.t = Math.min(1, trick.t + dt * Math.max(slow, 0.6) / trick.seconds);
+    }
+    const leg = route.legAt(s);
+    const roll = trick.t < 1 ? trick.dir * 2 * Math.PI * smooth(trick.t) : 0;
+    viewInfo = rig.update(dt, { s, leg, speed, clock: elapsed, trick: rig.comfort === 'strong' && rig.view === 'front' ? 0 : roll, slow, snap });
+    snap = false;
+    while (markIndex < route.marks.length && route.marks[markIndex].s <= s) {
+      const m = route.marks[markIndex++];
+      if (m.type === 'title') hud.title(m, route.theme[Math.round(m.s)]);
+      else show.fire(m, s, speed);
+      if (m.type === 'finish') finish();
+    }
+    const now = show.update(dt, { s, leg, speed, rate: playing || !riding ? slow : 0, playing: playing && riding, view: viewInfo.view, front: viewInfo.front, comfort: viewInfo.comfort, trick: roll, boosting: canBoost });
+    audio.update(dt, { speed: playing ? speed : 0, rail: now.kind === KIND.rail ? 1 : 0, jet: Math.min(1, now.thrust), water: now.water, slow, part: riding ? show.musicAt(s) : 'station' });
+
+    // The city goes about its business (not while the train is between worlds, or a kilometre up)
+    for (const o of city) o.visible = !now.inWarp;
+    simWait += dt;
+    if (!now.inWarp && simWait >= 1 / 45) {
+      const step = Math.min(simWait, 0.06);
+      simWait = 0;
+      street.signalClock.value = elapsed;
+      const low = camera.position.y < 420;
+      if (low) traffic.update(step, elapsed, camera.position, null, 'coaster', camera);
+      traffic.group.visible = low;
+      highway.update(step, camera, null, 'coaster');
+      boroughs.update?.(elapsed);
+      for (const o of moving) o.updateMatrixWorld(true);
+    }
+    // Stream the blocks around where the train is going, not where it is
+    route.position(s + speed * 1.2, ahead, leg);
+    blocks.update(ahead.x, ahead.z);
+    blocks.updateLights?.(camera);
+    street.update?.(camera);
+    show.aurora.follow(camera);
+    show.horizon.follow(camera, scene.fog.color);
+    show.horizon.mesh.visible = !now.inWarp;
+    updateSceneCulling(camera.position);
+    lighting.update(camera.position);
+
+    projected.copy(rig.focus).project(camera);
+    const f = post.u.focus.value, visible = projected.z > 0 && projected.z < 1 && Math.abs(projected.x) < 1.3 && Math.abs(projected.y) < 1.3 && viewInfo.view !== 'orbit' && viewInfo.view !== 'static';
+    f.x += ((visible ? clamp(projected.x * 0.5 + 0.5, 0.3, 0.7) : 0.5) - f.x) * (1 - Math.exp(-dt * 6));
+    f.y += ((visible ? clamp(0.5 - projected.y * 0.5, 0.3, 0.7) : 0.5) - f.y) * (1 - Math.exp(-dt * 6));
+    post.update(dt);
+    hud.update(riding ? speed * slow : 0, route.value(route.time, s) / route.duration, fpsText);
+  }
+  advance.boost = 0;
+  const ahead = new THREE.Vector3(), projected = new THREE.Vector3();
+  let fpsText = '';
+
+  // --- Compile everything behind the cover, so no shader is met for the first time at 300 km/h ----------------------------
+  await stage('シェーダーを仕込んでいます…', 74);
+  seek(0);
+  advance(0.016);
+  await warmUp({ renderer, scene, camera, post, onProgress: (f) => hud.loading(`シェーダーを仕込んでいます… ${Math.round(f * 100)}%`, 74 + f * 24) });
+  advance(0.016);
+
+  // --- Frame loop, with a resolution that gives way before the frame rate does --------------------------------------------
+  let last = performance.now(), scale = quality.scale, frames = 0, busy = 0, calm = 0, fpsClock = 0, fpsFrames = 0, ceiling = quality.scale;
+  function draw(now) {
+    const real = Math.max(0, (now - last) / 1000);
+    last = now;
+    advance(Math.min(real, 0.05));
+    try { post.pipeline.render(); } catch (e) { renderer.setAnimationLoop(null); console.error(e); hud.fail(`描画エラー: ${e.message || e}`); return; }
+    if (real > 0 && real < 0.25 && playing) {
+      frames++; busy += real;
+      if (busy > 1.4) {
+        const ms = busy / frames * 1000;
+        calm = ms < 17.6 ? calm + busy : 0;
+        if (ms > 20.5 && scale > quality.minScale) { ceiling = Math.max(quality.minScale, scale * 0.94); scale = Math.max(quality.minScale, scale * clamp(17 / ms, 0.72, 0.92)); post.setScale(scale); }
+        else if (calm > 14 && scale < ceiling - 0.02) { calm = 0; scale = Math.min(ceiling, scale * 1.08); post.setScale(scale); }
+        frames = busy = 0;
+      }
+    }
+    fpsClock += real; fpsFrames++;
+    if (fpsClock > 0.5) { fpsText = `${Math.round(fpsFrames / fpsClock)} fps · ${Math.round(scale * 100)}%`; fpsClock = fpsFrames = 0; }
+  }
+  post.pipeline.render();
+  await Promise.resolve(renderer.backend.device?.queue.onSubmittedWorkDone()).catch(() => {});
+  hud.loading('', 100);
+  hud.ready();
+  hud.state('ready');
+  if (params.has('debug')) {
+    globalThis.__ride = { route, show, rig, post, camera, renderer, scene, audio, seek, advance, begin, press, hold: (on) => { holding = on; }, render: () => post.pipeline.render(), get s() { return s; }, manual() { renderer.setAnimationLoop(null); } };
+    if (params.get('debug') === 'manual') return;
+  }
+  last = performance.now();
+  renderer.setAnimationLoop(draw);
 }
-main().catch(e=>{console.error(e);$('loading').hidden=false;$('status').textContent=e.message||String(e);});
+
+async function warmUp({ renderer, scene, camera, post, onProgress }) {
+  const { scenePass, pipeline } = post;
+  // An empty frame sets up the scene pass's render target, so the pipelines compiled below are the ones it asks for
+  scene.visible = false;
+  pipeline.render();
+  scene.visible = true;
+  const hidden = [], culled = [], jobs = [], byMaterial = new Map(), seen = new Set();
+  scene.traverse((o) => { if (!o.visible && o.name.startsWith('Ride')) { hidden.push(o); o.visible = true; } });
+  scene.traverseVisible((o) => {
+    if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+    if ((!o.isMesh && !o.isLine && !o.isPoints && !o.isSprite) || o.userData.shadowProxy) return;
+    const shared = o.userData.sharesPipelineWith || o;
+    if (seen.has(shared)) return;
+    seen.add(shared);
+    if (o.isInstancedMesh || Array.isArray(o.material)) { jobs.push([o]); return; }
+    let job = byMaterial.get(o.material);
+    if (!job) { byMaterial.set(o.material, (job = [])); jobs.push(job); }
+    job.push(o);
+  });
+  renderer.setRenderTarget(scenePass.renderTarget);
+  let next = 0, done = 0;
+  const pause = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((r) => setTimeout(r, 0)));
+  const worker = async () => {
+    while (next < jobs.length) {
+      for (const o of jobs[next++]) {
+        await pause();
+        try { await renderer.compileAsync(o, camera, scene); } catch (e) { console.warn('[compile]', o.name, e); }
+      }
+      onProgress(++done / jobs.length);
+    }
+  };
+  await Promise.all(Array.from({ length: 16 }, worker));
+  renderer.setRenderTarget(null);
+  pipeline.render(); // what compiling alone can't reach
+  for (const o of culled) o.frustumCulled = true;
+  for (const o of hidden) o.visible = false;
+}
+
+const actions = { start() {}, restart() {}, toggle() {}, sound() {}, seek() {}, set() {} };
+const hud = createHud(actions);
+main(hud, actions).catch((e) => { console.error(e); hud.fail(e.message || String(e)); });
