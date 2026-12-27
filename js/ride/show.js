@@ -39,7 +39,7 @@ function createShow({ scene, route, lighting, post, audio, rig, quality }) {
   const show = find('fireworks').s, music = marks.filter((m) => m.type === 'music');
   const presetFor = (s) => (s >= wormhole.start + 40 ? 'midnight' : 'golden');
 
-  let clock = 0, wings = 0, thrust = 0, flash = 0, wind = 0, popAt = 0, boost = 0;
+  let shown = null, clock = 0, wings = 0, thrust = 0, flash = 0, wind = 0, popAt = 0, boost = 0;
   const themeColor = new THREE.Color(), white = new THREE.Color(0xffffff), V = new THREE.Vector3();
   const night = (s) => {
     const id = presetFor(s);
@@ -100,6 +100,7 @@ function createShow({ scene, route, lighting, post, audio, rig, quality }) {
     crystals.update(s, playing ? dt * rate : 0, speed);
 
     // Which parts of the world exist now
+    if (leg !== shown) { shown = leg; track.show(leg); ride.leg.value.set(leg.start, leg.end); }
     const inWarp = leg === wormhole, late = leg === midnight, atNight = late || inWarp;
     warp.group.visible = inWarp || s > sunset.end - 40;
     track.group.visible = gates.group.visible = true;

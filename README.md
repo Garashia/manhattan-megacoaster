@@ -32,6 +32,12 @@ WebGPU. *軽量* (lite, the default on touch devices) and *標準* (standard) dr
 
 To run locally, serve the repository root over HTTP (e.g. `python -m http.server 8000`). `?debug` exposes the ride as `__ride` in the console (`__ride.seek(metres)`).
 
+### For whoever edits the course
+
+Track must not run through track. Every stretch has a `clear`: the metres it needs between its ride line and any other (6 unless `course.js` says otherwise, `set({ clear: 9 })` like any other state). The tests fail where two stretches come closer, and name both. Columns look for a free place to stand by themselves. The three legs are three different times, so they may share a street: only the track of the current one exists.
+
+`?dev` opens the builders' panel, which the ride itself never shows or links to: the room around the rails in green, amber or red, a list of conflicts to jump to, a free camera, and the course's dials (`TUNING` in `course.js`) with a preview. Found a better value? Write it into `TUNING`; `?dev&tune=loopGap:80` tries it without.
+
 ### Code
 
 `js/coaster.js` builds the city and runs the ride. The rest is in `js/ride/`:
@@ -40,6 +46,7 @@ To run locally, serve the repository root over HTTP (e.g. `python -m http.server
 |---|---|
 | `course.js` | The course: every element, camera shot, effect and title, in street coordinates. **Start here to change the ride.** |
 | `route.js` | Track-building maths: loops, corkscrews, arcs, smoothing, speed. No rendering, so it runs in tests |
+| `clearance.js` `dev.js` | Track kept clear of track: the check, and the builders' panel (`?dev`) |
 | `show.js` | What happens where |
 | `shading.js` | Shared noise, palettes and instancing for the shaders, which are written in TSL (compiled to WGSL) |
 | `track.js` `gates.js` `portals.js` `sky.js` `ufo.js` `tide.js` `spray.js` `train.js` | Things you see |

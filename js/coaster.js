@@ -85,7 +85,8 @@ async function main(hud, actions) {
 
   // --- The ride -------------------------------------------------------------------------------------------------------
   await stage('レールを組み立てています…', 68);
-  const route = buildCourse();
+  const dev = params.has('dev') ? await import('./ride/dev.js') : null; // for whoever builds the course; riders never load it
+  const route = buildCourse({ tune: dev?.tuneFrom(params) });
   const audio = new RideAudio();
   const post = createRidePost(renderer, scene, camera, quality);
   const rig = new CameraRig(camera, route);
@@ -121,7 +122,7 @@ async function main(hud, actions) {
     audio.suspend(!on);
   }
   function press() {
-    if (!riding || !playing) return;
+    if (!riding || !playing || tools?.free) return;
     if (inAir()) {
       if (trick.t >= 1) {
         trick.t = 0; trick.dir = tricks % 2 ? -1 : 1; tricks++;
@@ -214,6 +215,7 @@ async function main(hud, actions) {
       if (m.type === 'finish') finish();
     }
     const now = show.update(dt, { s, leg, speed, rate: playing || !riding ? slow : 0, playing: playing && riding, view: viewInfo.view, front: viewInfo.front, comfort: viewInfo.comfort, trick: roll, boosting: canBoost });
+    tools?.update();
     audio.update(dt, { speed: playing ? speed : 0, rail: now.kind === KIND.rail ? 1 : 0, jet: Math.min(1, now.thrust), water: now.water, slow, part: riding ? show.musicAt(s) : 'station' });
 
     // The city goes about its business (not while the train is between worlds, or a kilometre up)
@@ -249,6 +251,7 @@ async function main(hud, actions) {
     hud.update(riding ? speed * slow : 0, route.value(route.time, s) / route.duration, fpsText);
   }
   advance.boost = 0;
+  let tools = null;
   const ahead = new THREE.Vector3(), projected = new THREE.Vector3();
   let fpsText = '';
 
@@ -284,8 +287,12 @@ async function main(hud, actions) {
   hud.loading('', 100);
   hud.ready();
   hud.state('ready');
+  if (dev) {
+    tools = dev.createDevTools({ scene, camera, route, post, canvas: renderer.domElement, position: () => s,
+      go(to) { if (!riding) begin(); seek(to); if (playing) setPlaying(false); } });
+  }
   if (params.has('debug')) {
-    globalThis.__ride = { route, show, rig, post, camera, renderer, scene, audio, seek, advance, begin, press, hold: (on) => { holding = on; }, render: () => post.pipeline.render(), get s() { return s; }, manual() { renderer.setAnimationLoop(null); } };
+    globalThis.__ride = { route, show, rig, post, camera, renderer, scene, audio, tools, seek, advance, begin, press, hold: (on) => { holding = on; }, render: () => post.pipeline.render(), get s() { return s; }, manual() { renderer.setAnimationLoop(null); } };
     if (params.get('debug') === 'manual') return;
   }
   last = performance.now();

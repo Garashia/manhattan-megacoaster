@@ -4,6 +4,7 @@ import {
   positionView, normalize, dot, max, pow
 } from 'three/tsl';
 import { KIND, HEART } from './route.js';
+import { placeColumns } from './clearance.js';
 import { ride, themeColors, attr, hash1, spectrum } from './shading.js';
 
 // The rails: a box-spine track extruded along the ride line, its energy strips lit by the running train. On stretches
@@ -13,8 +14,6 @@ const PART = { rail: 0, spine: 1, light: 2, tie: 3, column: 4 };
 const CHUNK = 180;
 const TIE_STEP = 4;
 const GAUGE = 0.86;
-const COLUMN_STEP = 48;
-const COLUMN_MAX = 135; // higher than this the track floats
 
 function createTrackMaterial() {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0.9, roughness: 0.3 });
@@ -134,14 +133,11 @@ function createTrack(scene, route) {
       beam(point(P, -GAUGE - 0.35, -HEART - 0.12), point(Q, GAUGE + 0.35, -HEART - 0.12), 0.07, PART.tie, i, code);
       for (const side of [-1, 1]) beam(point(P, 0, -HEART - 0.8), point(Q, side * GAUGE, -HEART - 0.1), 0.08, PART.tie, i, code);
     }
-    for (let i = Math.ceil(a / COLUMN_STEP) * COLUMN_STEP; i < b; i += COLUMN_STEP) {
-      frame(i);
-      const top = C.y - HEART - 0.95;
-      if (U.y < 0.72 || top < 6 || top > COLUMN_MAX || route.inv[i] > 0.2) continue;
-      Q.copy(C).addScaledVector(U, -HEART - 0.95);
-      P.set(Q.x, -2, Q.z);
+    for (const c of columns) {
+      if (c.s < a || c.s >= b) continue;
+      P.set(c.x, -2, c.z); Q.set(c.x, c.top, c.z);
       F.set(1, 0, 0);
-      beam(P, Q, 0.62, PART.column, i, codeAt(i), 0.55);
+      beam(P, Q, 0.62, PART.column, c.s, codeAt(c.s), 0.55);
     }
 
     const g = new THREE.BufferGeometry();
@@ -156,6 +152,7 @@ function createTrack(scene, route) {
     return mesh;
   }
 
+  const { columns } = placeColumns(route);
   const ranges = [];
   for (const leg of route.legs) {
     let start = -1;
@@ -167,10 +164,20 @@ function createTrack(scene, route) {
   }
   for (const [a, b] of ranges) {
     const n = Math.max(1, Math.round((b - a) / CHUNK));
-    for (let k = 0; k < n; k++) group.add(buildChunk(Math.round(a + (b - a) * k / n), Math.round(a + (b - a) * (k + 1) / n)));
+    const leg = route.legAt(a);
+    for (let k = 0; k < n; k++) {
+      const chunk = buildChunk(Math.round(a + (b - a) * k / n), Math.round(a + (b - a) * (k + 1) / n));
+      chunk.name = 'RideTrackChunk';
+      chunk.userData.leg = leg;
+      group.add(chunk);
+    }
   }
   scene.add(group);
-  return { group, material, ranges, chunks: group.children.length };
+  return {
+    group, material, ranges, chunks: group.children.length,
+    /** Only the track of the time the train is in: at sunset there is no midnight track on the same avenue */
+    show(leg) { for (const chunk of group.children) chunk.visible = chunk.userData.leg === leg; }
+  };
 }
 
 export { createTrack };

@@ -7,7 +7,8 @@ globalThis.fetch = async (url) => ({ ok: true, arrayBuffer: async () => { const 
 const { REAL_BUILDINGS } = await import('../js/building-geodata.js');
 const { polygonContains } = await import('../js/building-collision.js');
 const { distToSegment } = await import('../js/polygon.js');
-const { buildCourse, LAKE } = await import('../js/ride/course.js');
+const { buildCourse, TUNING, LAKE } = await import('../js/ride/course.js');
+const { findConflicts, placeColumns, COLUMN } = await import('../js/ride/clearance.js');
 const { KIND } = await import('../js/ride/route.js');
 
 const route = buildCourse();
@@ -87,6 +88,43 @@ test('nothing surveyed stands in the way', () => {
     }
   }
   assert.deepEqual(hits, []);
+});
+
+const list = (conflicts) => conflicts.map((c) => `${c.names.join(' x ')}: ${c.distance.toFixed(1)} m apart, ${c.need} m needed (${c.a} m and ${c.b} m, at ${c.at.map(Math.round)})`);
+
+test('track never runs through track', () => {
+  assert.deepEqual(list(findConflicts(route).conflicts), []);
+});
+
+test('the check for that finds what it should', () => {
+  // The two places where the course once did run through itself
+  const loops = findConflicts(buildCourse({ tune: { loopGap: 30 } })).conflicts;
+  assert.ok(loops.length && loops.every((c) => c.names.join() === 'TWIN GIANT LOOPS,TWIN GIANT LOOPS'), list(loops).join('\n'));
+  const dive = findConflicts(buildCourse({ tune: { diveOffset: 0 } })).conflicts;
+  assert.ok(dive.length && dive.every((c) => c.names.join() === 'LAKE SKIMMER,VORTEX DIVE'), list(dive).join('\n'));
+  // Asking for half a metre more than the tightest pass has is a conflict too: `clear` keeps its decimals
+  const tightest = findConflicts(route).closest.distance;
+  assert.ok(findConflicts(buildCourse({ tune: { clear: tightest + 0.4 } })).conflicts.length > 0);
+  assert.equal(findConflicts(buildCourse({ tune: { clear: tightest - 0.4 } })).conflicts.length, 0);
+});
+
+test('no column comes down through other track', () => {
+  const { columns } = placeColumns(route);
+  assert.ok(columns.length > 100, `${columns.length} columns`);
+  for (const c of columns) {
+    const leg = route.legAt(c.s);
+    for (let i = leg.start; i <= leg.end; i++) {
+      if (route.kind[i] !== KIND.rail || Math.abs(i - c.s) <= 20 || route.pos[i * 3 + 1] >= c.top + 3) continue;
+      const d = Math.hypot(route.pos[i * 3] - c.x, route.pos[i * 3 + 2] - c.z);
+      assert.ok(d >= COLUMN.room, `column at ${c.s} m, ${d.toFixed(1)} m from the track at ${i} m`);
+    }
+  }
+});
+
+test('the builders\' dials start within their range, and riders never load them', () => {
+  for (const [key, [value, least, most, step]] of Object.entries(TUNING)) assert.ok(value >= least && value <= most && step > 0, key);
+  assert.doesNotMatch(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /dev\.js|[?]dev/);
+  assert.doesNotMatch(readFileSync(new URL('../js/coaster.js', import.meta.url), 'utf8'), /^import .*dev\.js/m);
 });
 
 test('marks are in order, inside their leg, and the show has its landmarks', () => {

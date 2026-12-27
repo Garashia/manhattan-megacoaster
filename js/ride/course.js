@@ -1,4 +1,4 @@
-import { Leg, Route, KIND } from './route.js';
+import { Leg, Route, KIND, CLEAR } from './route.js';
 
 // The course: three pieces of track joined by portals, authored in real metres on the real street grid (x = east,
 // z = downtown, origin 5th Ave & 42nd St). tests/ride-route.test.mjs rides it against the surveyed buildings.
@@ -11,6 +11,20 @@ import { Leg, Route, KIND } from './route.js';
 //   splash - spray from the water for `len` m          drops   - water on the lens
 //   tide   - the river stands up on both sides for `len` m (tide.js)
 //   boom   - a hit: flash, shake and sound             preset  - time of day (hidden by a portal)
+//
+// Track must not run through track: tests/ride-route.test.mjs fails where two stretches of one leg come closer than
+// their `clear` (metres; set({ clear: 9 }) like any other state). See clearance.js, and ?dev to look at it.
+
+// What the course's builders may turn: [value, least, most, step, what it does]. Riders never see these; `?dev` shows them
+// as sliders with the conflicts they cause (dev.js). Try a value there, then write it here.
+const TUNING = {
+  clear: [CLEAR, 4, 14, 0.5, 'レール同士に必要なすき間 (m)'],
+  loopGap: [92, 0, 120, 2, '2連ループの前後の間隔 (m)'],
+  loopShift: [7, 4, 11, 0.5, 'ループの入口と出口の横ずれ (m)'],
+  diveOffset: [22, 0, 40, 1, '湖面のレールと渦ダイブの横の間隔 (m)'],
+  megaLoopShift: [22, 6, 40, 1, '200mループの横ずれ (m)']
+};
+const defaults = Object.fromEntries(Object.entries(TUNING).map(([k, [v]]) => [k, v]));
 
 const THEME = { ember: 0, sun: 1, crystal: 2, lake: 3, void: 4, aurora: 5, ufo: 6, neon: 7, river: 8, space: 9, finale: 10 };
 
@@ -19,8 +33,8 @@ const UFO = { x: -584, y: 476, z: -285, radius: 62 };
 const SKY_PORTAL = { x: -584, y: 762, z: -3150 };
 const FIREWORKS = { x: -1700, z: 60 };
 
-function sunset() {
-  const leg = new Leg('sunset', 0, 15, 2064, 0, { v: 4 });
+function sunset(tune) {
+  const leg = new Leg('sunset', 0, 15, 2064, 0, { v: 4, clear: tune.clear });
   leg.set({ v: 6, accel: 0.8, theme: THEME.ember });
   leg.mark('music', { part: 'station' }).mark('title', { name: 'MANHATTAN MEGACOASTER', sub: '5th Avenue Station', hold: 3.4 });
   leg.to(0, 15, 2030);
@@ -48,7 +62,7 @@ function sunset() {
   // Two big loops between the walls of 7th Avenue
   leg.heading = 0;
   leg.mark('title', { name: 'TWIN GIANT LOOPS', sub: '7th Avenue' });
-  leg.set({ v: 54, accel: 0.12 }).loop(47, -7).run(30).mark('shot', { view: 'chase', len: 300 }).loop(44, 7);
+  leg.set({ v: 54, accel: 0.12 }).loop(47, -tune.loopShift).run(tune.loopGap).mark('shot', { view: 'chase', len: 300 }).loop(44, tune.loopShift);
 
   // Off the end of the track: over Times Square with nothing underneath
   leg.to(-583, 21, 120).mark('title', { name: 'TIMES SQUARE JUMP', sub: 'レール、ここで終わりです', hold: 3 });
@@ -72,23 +86,23 @@ function sunset() {
   leg.set({ v: 66, accel: 0.2, theme: THEME.lake }).to(-584, 40, -1060).to(-584, 70, -1160).to(-584, 82, -1250).to(-584, 72, -1340).to(-588, 46, -1440);
   leg.mark('title', { name: 'TREETOP RUSH', sub: 'Central Park' });
   leg.to(-612, 30, -1540).to(-650, 27, -1660).to(-648, 27, -1790).to(-606, 27, -1920).to(-566, 27, -2050).to(-562, 27, -2170);
-  leg.to(-578, 22, -2280).to(-600, 9, -2370).to(-624, 3.7, -2440).mark('splash', { len: 190 }).mark('drops', {}, 60);
+  leg.to(-578, 22, -2280).to(-600, 9, -2370).to(-620, 4.2, -2440).mark('splash', { len: 190 }).mark('drops', {}, 60);
   leg.mark('title', { name: 'LAKE SKIMMER', sub: 'The Lake' }).mark('shot', { view: 'skim', len: 100 }, 62);
-  leg.set({ v: 72, accel: 0.4 }).to(-644, 3.5, -2520).to(-655, 3.5, -2585).to(-656, 3.6, -2640);
+  leg.set({ v: 72, accel: 0.4 }).to(LAKE.x + tune.diveOffset - 1, 4, -2520).to(LAKE.x + tune.diveOffset, 4, -2585).to(LAKE.x + tune.diveOffset, 4, -2640);
 
   // Up, over backwards, and straight down into the whirlpool
   leg.heading = 0;
   leg.mark('title', { name: 'VORTEX DIVE', sub: '湖の底は、別の時間', hold: 3 });
   leg.set({ v: 58, accel: 0.3 }).pitch(57, 0, 90).vertical(108);
   leg.state.inv = 1;
-  leg.pitch(57, 90, 270);
+  leg.pitch(57, 90, 270, { shift: -tune.diveOffset }); // down beside the rails it came on, into the middle of the lake
   leg.set({ v: 75, theme: THEME.void }).vertical(-16);
   leg.mark('portal', { from: 'lake' });
   return leg;
 }
 
-function wormhole() {
-  const leg = new Leg('wormhole', -640, 4000, -4500, 180, { v: 80, bank: 0.12 });
+function wormhole(tune) {
+  const leg = new Leg('wormhole', -640, 4000, -4500, 180, { v: 80, bank: 0.12, clear: tune.clear });
   leg.set({ kind: KIND.warp, theme: THEME.void, v: 150, accel: 0.8 });
   leg.mark('music', { part: 'warp' }).mark('title', { name: 'TIME WARP', sub: '18:50 → 23:59' }).mark('preset', { id: 'midnight' }, 40);
   const path = [[-640, 4000, -4400], [-620, 4012, -4240], [-560, 4030, -4080], [-520, 4010, -3920], [-548, 3970, -3750],
@@ -99,9 +113,9 @@ function wormhole() {
   return leg;
 }
 
-function midnight() {
+function midnight(tune) {
   const { x, y, z } = SKY_PORTAL;
-  const leg = new Leg('midnight', x, y, z, 180, { v: 95 });
+  const leg = new Leg('midnight', x, y, z, 180, { v: 95, clear: tune.clear });
 
   // Out of the sky above the same park, five hours later
   leg.set({ kind: KIND.air, theme: THEME.aurora, v: 70, accel: 0.5 });
@@ -149,7 +163,7 @@ function midnight() {
   leg.to(1430, 5, 0.5).to(1470, 6, 0.5);
   leg.heading = 90;
   leg.mark('title', { name: 'MEGA LOOP 200m', sub: 'East River', hold: 3.2 }).mark('shot', { view: 'static', at: [1440, 34, 185], look: [1490, 100, -9], fov: 64, len: 330 }, 215);
-  leg.set({ build: 0 }).loop(95, -22).run(80, 8);
+  leg.set({ build: 0 }).loop(95, -tune.megaLoopShift).run(80, 8);
   leg.set({ v: 58, accel: 0.4 });
   { const p = leg.last; leg.arc(p.x, p.z + 150, 150, -90, 0, 34); }
   leg.mark('title', { name: 'DOUBLE CORKSCREW', sub: 'Q方面、ねじれています' }).run(10).corkscrew(8, 340, 2, 1).run(10);
@@ -187,6 +201,10 @@ function midnight() {
   return leg;
 }
 
-const buildCourse = (options) => new Route([sunset(), wormhole(), midnight()], options);
+/** `tune`: values to try in place of TUNING's */
+function buildCourse({ tune = {}, ...options } = {}) {
+  const t = { ...defaults, ...tune };
+  return new Route([sunset(t), wormhole(t), midnight(t)], options);
+}
 
-export { buildCourse, THEME, LAKE, UFO, SKY_PORTAL, FIREWORKS };
+export { buildCourse, TUNING, THEME, LAKE, UFO, SKY_PORTAL, FIREWORKS };

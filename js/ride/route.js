@@ -12,6 +12,7 @@
 const G = 9.81;
 const DS = 1; // spacing of the baked samples
 const HEART = 1.25; // rider's heart above the rails
+const CLEAR = 6; // room between ride lines where nothing else is asked for (clearance.js)
 const RAD = Math.PI / 180;
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -25,7 +26,7 @@ const rightOf = (yaw) => [Math.cos(yaw * RAD), 0, Math.sin(yaw * RAD)];
 
 // Per-sample properties carried along the line from the control points
 const BLENDED = ['v', 'roll', 'inv', 'level', 'bank', 'accel']; // interpolated
-const STEPPED = ['kind', 'theme', 'build']; // hold until the next control point
+const STEPPED = ['kind', 'theme', 'build', 'clear']; // hold until the next control point
 const KIND = { rail: 0, air: 1, beam: 2, warp: 3 };
 
 /**
@@ -37,7 +38,7 @@ class Leg {
     this.name = name;
     this.points = [];
     this.marks = [];
-    this.state = { v: 40, roll: 0, inv: 0, level: 0, bank: 1, accel: 0.4, kind: KIND.rail, theme: 0, build: 0, ...state };
+    this.state = { v: 40, roll: 0, inv: 0, level: 0, bank: 1, accel: 0.4, kind: KIND.rail, theme: 0, build: 0, clear: CLEAR, ...state };
     this.heading = yaw;
     this.push(x, y, z);
   }
@@ -155,16 +156,18 @@ class Leg {
     return this;
   }
 
-  // Turn in the vertical plane of the current heading from pitch a0 to a1 degrees (90 = straight up) at a radius
-  pitch(radius, a0, a1) {
-    const f = forwardOf(this.heading), o = this.last;
+  // Turn in the vertical plane of the current heading from pitch a0 to a1 degrees (90 = straight up) at a radius,
+  // leaving that plane by `shift` m to the right on the way
+  pitch(radius, a0, a1, { shift = 0 } = {}) {
+    const f = forwardOf(this.heading), r = rightOf(this.heading), o = this.last;
     const n = Math.max(4, Math.ceil(Math.abs(a1 - a0) / 5));
     let x = o.x, y = o.y, z = o.z;
     const step = radius * Math.abs(a1 - a0) * RAD / n;
     for (let i = 0; i < n; i++) {
       const a = lerp(a0, a1, (i + 0.5) / n) * RAD;
       x += f[0] * Math.cos(a) * step; z += f[2] * Math.cos(a) * step; y += Math.sin(a) * step;
-      this.push(x, y, z, this.heading, { bank: 0 });
+      const side = shift * smooth((i + 1) / n);
+      this.push(x + r[0] * side, y, z + r[2] * side, this.heading, { bank: 0 });
     }
     return this;
   }
@@ -247,7 +250,7 @@ function bakeLeg(leg, { sigma = 11 } = {}) {
 
   const attr = {};
   for (const k of BLENDED) attr[k] = new Float64Array(n);
-  for (const k of STEPPED) attr[k] = new Uint8Array(n);
+  for (const k of STEPPED) attr[k] = new (k === 'clear' ? Float32Array : Uint8Array)(n);
   const tan = new Float64Array(n * 3), up = new Float64Array(n * 3), fwd = new Float64Array(n * 3);
   for (let i = 0; i < n; i++) {
     const a = at(i - 1), b = at(i + 1);
@@ -313,7 +316,7 @@ function bakeLeg(leg, { sigma = 11 } = {}) {
 
   const sOfPoint = new Float64Array(P.length).fill((n - 1) * DS);
   for (let i = 0, j = 0; i < n; i++) while (j < P.length && par[i] >= j) sOfPoint[j++] = i * DS;
-  return { n, pos, tan, fwd, up, speed, inv, kind: attr.kind, theme: attr.theme, build: attr.build,
+  return { n, pos, tan, fwd, up, speed, inv, kind: attr.kind, theme: attr.theme, build: attr.build, clear: attr.clear,
     marks: leg.marks.map(({ point, ahead, ...m }) => ({ ...m, s: clamp(sOfPoint[point] + ahead, 0, (n - 1) * DS) })) };
 }
 
@@ -333,6 +336,7 @@ class Route {
     this.kind = new Uint8Array(total);
     this.theme = new Uint8Array(total);
     this.build = new Uint8Array(total);
+    this.clear = new Float32Array(total);
     this.legs = [];
     this.marks = [];
     let o = 0, clock = 0;
@@ -340,7 +344,7 @@ class Route {
       this.pos.set(b.pos, o * 3);
       this.fwd.set(b.fwd, o * 3);
       this.up.set(b.up, o * 3);
-      for (const key of ['speed', 'inv', 'kind', 'theme', 'build']) this[key].set(b[key], o);
+      for (const key of ['speed', 'inv', 'kind', 'theme', 'build', 'clear']) this[key].set(b[key], o);
       for (let i = 0; i < b.n; i++) { this.time[o + i] = clock; clock += DS / b.speed[i]; }
       this.legs.push({ name: legs[k].name, start: o, end: o + b.n - 1 });
       for (const m of b.marks) this.marks.push({ ...m, s: m.s + o });
@@ -394,4 +398,4 @@ class Route {
   }
 }
 
-export { Leg, Route, KIND, HEART, DS, clamp, lerp, smooth };
+export { Leg, Route, KIND, HEART, CLEAR, DS, clamp, lerp, smooth };

@@ -11,6 +11,7 @@ const shared = (value) => uniform(value).setGroup(renderGroup);
 
 const ride = {
   s: shared(0), // distance ridden (m)
+  leg: shared(new THREE.Vector2(0, 1e6)), // where the leg it is on starts and ends (m)
   clock: shared(0), // seconds, slowed with bullet time
   speed: shared(0), // m/s
   beat: shared(0), // 1 on the music's beat, falling to 0

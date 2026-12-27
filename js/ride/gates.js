@@ -48,7 +48,9 @@ function createGates(scene, route) {
   const past = varying(ride.s.sub(iInfo.x));
   const burst = smoothstep(0, 70, iInfo.x.sub(ride.s).negate());
   const alive = float(1).sub(smoothstep(10, 75, past)).mul(step(past, 80));
-  const place = (p, grow) => rotateByQuat(iQuat, p.mul(iPos.w).mul(float(1).add(burst.mul(grow)))).add(iPos.xyz);
+  // Rings that are used up, or belong to another leg (another time, on the same streets), shrink to nothing
+  const here = step(ride.leg.x, iInfo.x).mul(step(iInfo.x, ride.leg.y)).mul(step(ride.s.sub(iInfo.x), 80));
+  const place = (p, grow) => rotateByQuat(iQuat, p.mul(iPos.w).mul(here).mul(float(1).add(burst.mul(grow)))).add(iPos.xyz);
 
   const ringMat = glowMaterial({ additive: false });
   ringMat.positionNode = place(positionGeometry, 0.25);
