@@ -118,11 +118,11 @@ function makeTrack(scene,route){
   const frustum=new THREE.Frustum(),matrix=new THREE.Matrix4(),sphere=new THREE.Sphere();
   return {cart,update(camera){
     matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(matrix,camera.coordinateSystem,camera.reversedDepth);
+    frustum.setFromProjectionMatrix(matrix,camera.coordinateSystem);
     let visible=0;
     for(const {g,centre} of chunks){
       sphere.center.copy(centre);sphere.radius=115;
-      g.visible=centre.distanceToSquared(camera.position)<(radius+115)**2&&frustum.intersectsSphere(sphere);
+      g.visible=centre.distanceToSquared(camera.position)<(radius+115)**2&&frustum.planes.slice(0,4).every(plane=>plane.distanceToPoint(centre)>=-sphere.radius);
       if(g.visible)visible++;
     }
     return visible;
@@ -134,8 +134,10 @@ async function main(){
   const stage=async(t,p)=>{status.textContent=t;progress.value=p;await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));};
   await stage('Initializing WebGPU…',5);
   const renderer=new THREE.WebGPURenderer({antialias:false,powerPreference:'high-performance',reversedDepthBuffer:true});
-  await renderer.init();
-  if(!renderer.backend.isWebGPUBackend)throw new Error('WebGPU is required. Try a recent Chrome, Edge or Safari with GPU acceleration enabled.');
+  const unavailable='WebGPUが利用できません。GPUアクセラレーションを有効にした最新版のChrome / Edge / Safariで開いてください。';
+  if(!navigator.gpu)throw new Error(unavailable);
+  try { await renderer.init(); } catch (error) { console.warn(error); throw new Error(unavailable); }
+  if(!renderer.backend.isWebGPUBackend)throw new Error(unavailable);
   renderer.setPixelRatio(low ? .7 : Math.min(devicePixelRatio,1));
   renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=false;
   renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
@@ -188,7 +190,8 @@ async function main(){
     camera.up.copy(up);camera.lookAt(ahead.add(V(0,1.55,0)));camera.updateMatrixWorld(true);
     return {p,f};
   }
-  pose();overlay.hidden=true;
+  pose();
+  let firstFrame=true;
   renderer.setAnimationLoop(now=>{
     const real=Math.max(0,(now-last)/1000);last=now;const dt=Math.min(real,.05);elapsed+=dt;
     if(playing){
@@ -213,12 +216,15 @@ async function main(){
       for(const root of dynamic)root.updateMatrixWorld(true);
     }
     updateSceneCulling(camera.position);light.update(camera.position);
-    renderer.render(scene,camera);
+    try { renderer.render(scene,camera); } catch(error) {
+      renderer.setAnimationLoop(null); overlay.hidden=false; status.textContent='描画エラー: '+(error.message||error); console.error(error); return;
+    }
+    if(firstFrame){firstFrame=false;overlay.hidden=true;progress.value=100;}
     frames++;uiClock+=real;
     if(uiClock>=.25){
       const fps=Math.round(frames/uiClock);frames=0;uiClock=0;
       $('fps').textContent=fps+' fps';
-      $('kmh').textContent=Math.round(speed*3.6*multiplier);
+      $('kmh').textContent=Math.round(playing?speed*3.6:0);
       $('alt').textContent=Math.round(p.y)+' m';
       $('distance').textContent=(pos/1000).toFixed(2)+' km';
       $('place').textContent=getLocationLabel(p.x,p.z);
